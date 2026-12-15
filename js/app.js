@@ -246,8 +246,13 @@ function startViewerMusic(d, area) {
   const onNote = () => { if (Math.random() < 0.5) spawnNote(area); };
   if (isUrl(d.su)) {
     box.playUrl(d.su, onNote).catch(() => { if (song) box.playSong(song, onNote); else { toast('Не вдалося відтворити пісню за посиланням'); updateFab(false); } });
-  } else if (song) box.playSong(song, onNote);
+  } else if (song) playTrack(song, onNote).catch(() => { toast('Торкнися ще раз, щоб увімкнути музику'); updateFab(false); });
   updateFab(true);
+}
+function playTrack(song, onNote, loop = true) {
+  if (song.src) return box.playUrl(song.src, onNote);
+  box.playSong(song, onNote, loop);
+  return Promise.resolve();
 }
 function hasMusic(d) { return !!(songById(d.s) || isUrl(d.su)); }
 function setupFab(d, code, area) {
@@ -327,7 +332,7 @@ function togglePreview(id, root) {
   if (previewId === id) { box.stop(); previewId = null; mark(null); return; }
   const song = songById(id);
   if (!song) return;
-  box.playSong(song, null, false);
+  playTrack(song, null, false).catch(() => toast('Не вдалося відтворити запис'));
   previewId = id;
   mark(id);
 }
@@ -383,7 +388,7 @@ function renderHome() {
       </div>
       <ul class="hero-facts">
         <li><b>${themeCount}</b>заставок</li>
-        <li><b>${SONGS.length}</b>колядок</li>
+        <li><b>${SONGS.length}</b>мелодій</li>
         <li><b>${WISH_CATS.reduce((n, c) => n + c.items.length, 0)}</b>готових побажань</li>
       </ul>
     </div>
@@ -419,8 +424,8 @@ function renderHome() {
       <div>
         <div class="section-head" style="margin-bottom:24px">
           <div class="eyebrow">Візитівка, що звучить</div>
-          <h2>Десять різдвяних мелодій</h2>
-          <p>Класичні колядки, зіграні музичною скринькою. Додай одну до листівки — вона заграє, щойно отримувач відкриє привітання. Або завантаж свою пісню.</p>
+          <h2>${SONGS.length} різдвяних мелодій</h2>
+          <p>Класичні колядки, зіграні музичною скринькою, і святкові аудіозаписи. Додай одну до листівки — вона заграє, щойно отримувач відкриє привітання. Або завантаж свою пісню.</p>
         </div>
         <a class="btn btn-gold btn-lg" href="#/create/music">Створити музичну візитівку</a>
       </div>
@@ -478,7 +483,7 @@ function renderHome() {
       <details><summary>Де зберігається мій текст?</summary><p>Ніде, окрім самого посилання. Привітання стискається і кодується прямо в адресі сторінки, тож на сервер нічого не потрапляє. Хто має посилання — той може прочитати лист, тому надсилай його лише адресатам.</p></details>
       <details><summary>Можна додати своє фото чи свою пісню?</summary><p>Так. Файли з телефона чи комп’ютера потрапляють у завантажені листівку (PNG) та візитівку (HTML-файл) — їх можна переслати в будь-якому месенджері. Щоб фото чи пісня були й у звичайному посиланні, встав пряме посилання на файл в інтернеті: сам сайт файлів не зберігає.</p></details>
       <details><summary>Що можна завантажити?</summary><p>Картинку-листівку PNG з QR-кодом, що веде на онлайн-версію з анімацією, — її можна роздрукувати. Для листівки та музичної візитівки ще й HTML-файл, який відкривається в будь-якому браузері разом із музикою.</p></details>
-      <details><summary>Які мелодії є?</summary><p>Десять класичних різдвяних творів у суспільному надбанні: «Щедрик» Леонтовича, «Тиха ніч», Jingle Bells та інші. Вони звучать як музична скринька прямо в браузері.</p></details>
+      <details><summary>Які мелодії є?</summary><p>Десять класичних різдвяних творів у суспільному надбанні (звучать як музична скринька прямо в браузері) і кілька святкових аудіозаписів. Серед класики: «Щедрик» Леонтовича, «Тиха ніч», Jingle Bells. А ще можна завантажити свою пісню.</p></details>
       <details><summary>Як працює режим для групи?</summary><p>Додай від 2 до 10 імен. Усі отримують одне спільне посилання: відкривається ялинка з кульками, підписаними іменами. Кожен натискає свою кульку і бачить особисте привітання. Також можна скопіювати окреме посилання для кожної людини.</p></details>
       <details><summary>Чи можна підглянути відповіді квесту чи відкрити капсулу раніше?</summary><p>Відповіді не показуються на сторінці, а капсула чесно чекає на свою дату. Але це святкова гра, а не сейф: технічно підкований отримувач теоретично може розкодувати посилання. Не клади туди паролі й секрети.</p></details>
     </div>

@@ -251,7 +251,10 @@ async function exportHtml(d, person, opts = {}) {
   }
   if (!bg) bg = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(sceneSvgSized(d.th));
   const song = SONGS.find((s) => s.id === d.s) || null;
-  const audio = opts.audioData || (isUrl(d.su) ? d.su : null);
+  let audio = opts.audioData || (isUrl(d.su) ? d.su : null);
+  if (!audio && song && song.src) {
+    try { audio = await toDataUrl(song.src); } catch { audio = new URL(song.src, location.href).href; }
+  }
   const name = person && person.n ? person.n : (d.g || '');
   const fontsHref = 'https://fonts.googleapis.com/css2?family=Bad+Script&family=Caveat:wght@500;700&family=Lobster&family=Marck+Script&family=Nunito:wght@400;700;800&family=Playfair+Display:ital,wght@0,600;1,500;1,600&display=swap';
 
@@ -295,7 +298,7 @@ ${audio ? `<audio id="au" loop preload="auto" src="${audio}"></audio>` : ''}
 <script>
 ${createMusicBox.toString()}
 (function(){
-  var SONG=${JSON.stringify(song)}, au=document.getElementById('au'), box=createMusicBox(), on=false;
+  var SONG=${JSON.stringify(song && !song.src ? song : null)}, au=document.getElementById('au'), box=createMusicBox(), on=false;
   function note(){var s=document.createElement('span');s.className='note';s.textContent=Math.random()<.5?'\\u266A':'\\u266B';s.style.left=(10+Math.random()*80)+'vw';s.style.top=(60+Math.random()*30)+'vh';document.body.appendChild(s);setTimeout(function(){s.remove()},2500)}
   function play(){on=true;if(au){au.play();}else if(SONG){box.playSong(SONG,function(){if(Math.random()<.5)note()});}fab.textContent='\\u266A Пауза'}
   function pause(){on=false;if(au)au.pause();box.stop();fab.textContent='\\u25B6 Мелодія'}

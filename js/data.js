@@ -13,7 +13,7 @@ const FORMATS = {
   music: {
     name: 'Візитівка з мелодією',
     title: 'Музична візитівка',
-    lead: 'Святкова листівка, що грає різдвяну мелодію. Обери одну з 10 класичних колядок або завантаж свою пісню, а як фон — заставку чи власне фото.',
+    lead: 'Святкова листівка, що грає різдвяну мелодію. Обери одну з класичних колядок, святковий запис або завантаж свою пісню, а як фон — заставку чи власне фото.',
     desc: 'Листівка, що звучить: «Щедрик», «Тиха ніч», Jingle Bells та інші колядки. Або твоя власна пісня й фото.',
     time: '2 хвилини',
     theme: 'village',
@@ -240,6 +240,11 @@ const SONGS = [
     'B4:1 C5:1 A4:1 B4:1 C5:1 D5:1 E5:1 B4:1 A4:1 G4:1 E4:1 F#4:1 G4:1 A4:2 G4:1 A4:1 ' +
     'B4:2 C5:1 B4:1 B4:1 A4:1 G4:1 F#4:1 E4:2 G4:.5 F#4:.5 E4:1 A4:2 G4:1 A4:1 ' +
     'B4:1 C5:1 D5:1 E5:1 B4:1 A4:1 G4:1 F#4:1 E4:3 R:1' },
+  // Справжні аудіозаписи з папки song/
+  { id: 'fireplace', title: 'Christmas Fireplace', sub: 'Запис · Alex Morgan', src: 'song/alex-morgan-christmas-fireplace-music-579471.mp3' },
+  { id: 'bells', title: 'Christmas Magic Bells', sub: 'Запис · MickeysCat', src: 'song/mickeyscat-christmas-magic-bells-background-music-no-copyright-642671.mp3' },
+  { id: 'santa', title: 'Santa Dreams', sub: 'Запис · MickeysCat', src: 'song/mickeyscat-santa-dreams-christmas-background-music-no-copyright-640453.mp3' },
+  { id: 'wewishrec', title: 'We Wish You a Merry Christmas', sub: 'Запис · Viacheslav Starostin', src: 'song/viacheslavstarostin-we-wish-you-a-merry-christmas-645428.mp3' },
 ];
 
 /* Фото-заставки з папки foto/ (id потрапляє в посилання, тому короткий). */
