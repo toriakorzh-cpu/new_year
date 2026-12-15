@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Зимова пошта — новорічні листівки, квести та капсули часу</title>
-  <meta name="description" content="Створи різдвяну листівку, новорічний квест, капсулу часу або хлопавку з передбаченням для однієї людини чи компанії до 10 осіб. Без реєстрації — лише посилання.">
+  <title>Зимова пошта — новорічні листівки, квести та музичні візитівки</title>
+  <meta name="description" content="Створи різдвяну листівку, музичну візитівку з колядкою, новорічний квест, капсулу часу або хлопавку з передбаченням для однієї людини чи компанії до 10 осіб. Без реєстрації — лише посилання.">
   <meta name="theme-color" content="#0d1524">
   <meta property="og:title" content="Зимова пошта">
   <meta property="og:description" content="Запечатай тепло в конверт і надішли тим, кого любиш.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='4' y='4' width='56' height='56' rx='10' fill='%230d1524'/%3E%3Cpath d='M32 12l5 13h14l-11 8 4 14-12-8-12 8 4-14-11-8h14z' fill='%23e6b65c'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bad+Script&family=Caveat:wght@500;700&family=Lobster&family=Marck+Script&family=Nunito:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,400;1,500;1,600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body data-view="home">
@@ -27,7 +27,8 @@
       </a>
       <nav class="nav" aria-label="Розділи">
         <button type="button" data-goto="formats">Формати</button>
-        <button type="button" data-goto="how">Як це працює</button>
+        <button type="button" data-goto="wishes">Побажання</button>
+        <button type="button" data-goto="music">Мелодії</button>
         <button type="button" data-goto="faq">Питання</button>
       </nav>
       <div class="hdr-actions">
@@ -49,6 +50,7 @@
       </div>
       <div class="ftr-links">
         <a href="#/create/card">Листівка</a>
+        <a href="#/create/music">Візитівка з мелодією</a>
         <a href="#/create/quest">Квест</a>
         <a href="#/create/capsule">Капсула часу</a>
         <a href="#/create/cracker">Хлопавка</a>
@@ -57,6 +59,10 @@
   </footer>
 
   <noscript><p style="padding:24px;text-align:center">Щоб відкрити листа, увімкни JavaScript у браузері.</p></noscript>
+  <script src="js/data.js"></script>
+  <script src="js/scenes.js"></script>
+  <script src="js/music.js"></script>
+  <script src="js/export.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

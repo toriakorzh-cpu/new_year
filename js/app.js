@@ -2,6 +2,7 @@
 /*
  * Зимова пошта — статичний сайт новорічних привітань.
  * Сервера немає: кожне привітання стиснуте й закодоване прямо в посиланні (#/v/<код>).
+ * Порядок скриптів: data.js → scenes.js → music.js → export.js → app.js
  */
 
 /* =========================================================
@@ -15,9 +16,6 @@ const nl2br = (s) => esc(s).replace(/\n/g, '<br>');
 const app = $('#app');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-let uidN = 0;
-const uid = () => 'u' + (++uidN);
-
 let timers = [];
 const later = (fn, ms) => { const t = setTimeout(fn, ms); timers.push(t); return t; };
 const every = (fn, ms) => { const t = setInterval(fn, ms); timers.push(t); return t; };
@@ -25,23 +23,10 @@ const clearTimers = () => { timers.forEach((t) => { clearTimeout(t); clearInterv
 
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* приватний режим */ } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* приватний режим або переповнено */ } },
   del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
 
-function hashStr(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-}
-function rng(seed) {
-  return () => {
-    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 function plural(n, forms) {
   const a = n % 10, b = n % 100;
   if (a === 1 && b !== 11) return forms[0];
@@ -58,6 +43,25 @@ function fmtDate(v, withTime = true) {
   const o = { day: 'numeric', month: 'long', year: 'numeric' };
   if (withTime) { o.hour = '2-digit'; o.minute = '2-digit'; }
   return new Intl.DateTimeFormat('uk-UA', o).format(d);
+}
+const songById = (id) => SONGS.find((s) => s.id === id) || null;
+const themeName = (th) => THEMES[th] || (PHOTO_BY_ID[th] && PHOTO_BY_ID[th].name) || th;
+
+function applyFont(el, fo) {
+  const f = FONTS[fo] || FONTS.caveat;
+  el.style.setProperty('--hand', f.css);
+  el.style.setProperty('--hs', String(f.scale));
+  el.style.setProperty('--hand-style', f.style || 'normal');
+}
+
+let toastT = null;
+function toast(msg) {
+  let t = $('#toast');
+  if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  t.textContent = msg;
+  t.classList.add('shown');
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove('shown'), 3200);
 }
 
 /* =========================================================
@@ -94,277 +98,29 @@ async function decode(str) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-/* =========================================================
-   Контент
-   ========================================================= */
-const FORMATS = {
-  card: {
-    name: 'Листівка',
-    title: 'Листівка в конверті',
-    lead: 'Напиши кілька теплих рядків. Отримувач зламає сургучну печатку, а твої слова проявляться рукописом на зимовій сцені.',
-    desc: 'Конверт із сургучем відкривається просто в браузері, а слова проявляються рукописом на зимовій сцені.',
-    time: '2 хвилини',
-    theme: 'night',
-  },
-  quest: {
-    name: 'Квест',
-    title: 'Новорічний квест',
-    lead: 'Склади кілька загадок. Кожна правильна відповідь запалює вогник на гірлянді, а у фіналі на гравця чекає подарункова коробка з твоїм посланням.',
-    desc: 'Загадки, що запалюють гірлянду. У фіналі — коробка з посланням або підказкою, де шукати справжній подарунок.',
-    time: '5 хвилин',
-    theme: 'tree',
-  },
-  capsule: {
-    name: 'Капсула часу',
-    title: 'Капсула часу',
-    lead: 'Лист, що чекатиме свого моменту. До того часу отримувач бачитиме лише запечатану кулю і зворотний відлік.',
-    desc: 'Лист, що відкриється лише в обраний момент, наприклад опівночі 1 січня. До того — тільки зворотний відлік.',
-    time: '3 хвилини',
-    theme: 'forest',
-  },
-  cracker: {
-    name: 'Хлопавка',
-    title: 'Хлопавка з передбаченням',
-    lead: 'Потягни — бах! — а всередині передбачення на рік. Напиши своє для кожного або довірся нашій колекції.',
-    desc: 'Тягнеш — бах! — і всередині передбачення на рік. Найвеселіше, коли вся компанія відкриває одночасно.',
-    time: '1 хвилина',
-    theme: 'cozy',
-  },
-};
-
-const THEMES = { night: 'Зоряна ніч', tree: 'Ялинка', cozy: 'Затишок', forest: 'Світанок' };
-
 const PERSONAL = {
   card: 'Особистий P.S. (необов’язково)',
+  music: 'Особистий P.S. (необов’язково)',
   quest: 'Особисті слова у фіналі (необов’язково)',
   capsule: 'Особисті рядки (необов’язково)',
   cracker: 'Своє передбачення (інакше — випадкове)',
 };
 const PERSONAL_SHORT = {
   card: 'Особистий P.S.',
+  music: 'Особистий P.S.',
   quest: 'Особисте слово у фіналі',
   capsule: 'Особисті рядки',
   cracker: 'Своє передбачення',
 };
 
-const WISHES = [
-  'Нехай цей рік буде м’яким, як перший сніг, і яскравим, як гірлянда на ялинці. Дякую, що ти є.',
-  'Бажаю вечорів із какао, ранків без будильника і людей поруч, з якими тепло навіть у мороз.',
-  'Хай кожен місяць приносить маленьке диво, а великі мрії нарешті перестануть бути лише мріями.',
-  'З Різдвом і Новим роком! Миру, світла у вікнах і спокою в серці.',
-  'Нехай удача знаходить тебе так само легко, як кіт — найтеплішу батарею в домі.',
-  'Ти робиш цей світ кращим. Хай новий рік поверне тобі все добро, яке ти роздаєш.',
-];
-
-const PREDICTIONS = [
-  'Цього року на тебе чекає несподівана подорож. Можливо, навіть далі, ніж до холодильника.',
-  'Ти нарешті знайдеш ту річ, яку шукаєш ще з минулого року.',
-  'Гроші прийдуть звідти, звідки не чекаєш. Перевір кишені зимової куртки.',
-  'На тебе чекає зустріч, після якої ти ще довго усміхатимешся.',
-  'Рік пройде під знаком смачної їжі та гарних людей.',
-  'Хтось поруч давно хоче сказати тобі щось приємне. Дай йому шанс.',
-  'Цей рік принесе нове хобі, яке затягне надовго.',
-  'Ти виспишся. Принаймні один раз, але як слід.',
-  'Влітку станеться щось, що ти згадуватимеш на наступний Новий рік.',
-  'Усі зелені світлофори цього року — твої.',
-  'Ідея, яку ти відкладаєш, нарешті вистрілить. Почни в січні.',
-  'На тебе чекає підвищення — настрою, а може, й зарплати.',
-  'Рік буде теплим, навіть якщо зима затягнеться.',
-  'Ти навчишся чогось нового і здивуєш усіх, а найбільше — себе.',
-  'Кава цього року буде міцною, а проблеми — слабкими.',
-  'Хтось із цієї компанії подарує тобі найкращий день року.',
-  'Щотижня на тебе чекатиме маленька перемога. Помічай їх.',
-  'Новий рік принесе спокій, якого так бракувало.',
-  'Удача вже пакує валізи і їде до тебе. Зустрічай з чаєм.',
-  'Цього року ти скажеш «так» чомусь, що змінить усе на краще.',
-  'Твій сміх буде найчастішим звуком у домі.',
-  'Навесні тебе чекає приємний сюрприз у поштовій скриньці.',
-  'Те, що здавалося складним, раптом стане легким. Ось побачиш.',
-];
-
-const RIDDLES = [
-  { q: 'Росте догори корінням, а взимку найдовша. Що це?', a: 'бурулька/бурульки', h: 'Звисає з даху' },
-  { q: 'Без рук і без олівця, а на вікнах малює візерунки. Хто це?', a: 'мороз/морозець', h: 'Від нього щипає щоки' },
-  { q: 'І взимку, і влітку одного кольору. Що це?', a: 'ялинка/ялина/смерека/сосна', h: 'Її прикрашають на свята' },
-  { q: 'Скільки місяців у році мають 28 днів?', a: '12/дванадцять/усі/всі', h: 'Подумай про кожен місяць, а не лише про лютий' },
-  { q: 'Біла ковдра землю вкрила, а сонце пригріло — і ковдра втекла. Що це?', a: 'сніг', h: 'З нього ліплять сніговиків' },
-  { q: 'Чим більше з неї береш, тим більшою вона стає. Що це?', a: 'яма', h: 'Її копають лопатою' },
-  { q: 'Хто 6 грудня кладе подарунки під подушку слухняним дітям?', a: 'миколай/святий миколай/св миколай/николай', h: 'Святий із довгою білою бородою' },
-  { q: 'Що можна побачити із заплющеними очима?', a: 'сон/сни/сновидіння', h: 'Буває кольоровим' },
-];
-
-const ORN_COLORS = ['#c4473b', '#e6b65c', '#5fa58a', '#7fa7d9', '#d98bb0', '#f3cf86', '#9b7fd9', '#e5875a', '#6cc3c9', '#ef6f6f'];
-
 /* =========================================================
-   Ілюстрації (SVG)
-   ========================================================= */
-function stars(r, n, h, color = '#fff') {
-  let s = '';
-  for (let i = 0; i < n; i++) {
-    s += `<circle cx="${(r() * 400).toFixed(1)}" cy="${(r() * h).toFixed(1)}" r="${(r() * 1.2 + 0.3).toFixed(2)}" fill="${color}" opacity="${(r() * 0.6 + 0.4).toFixed(2)}"/>`;
-  }
-  return s;
-}
-function pine(x, y, h, c) {
-  const w = h * 0.32;
-  return `<path d="M${x} ${y - h}L${x + w * 0.55} ${y - h * 0.62}H${x + w * 0.3}L${x + w * 0.8} ${y - h * 0.3}H${x + w * 0.52}L${x + w} ${y}H${x - w}L${x - w * 0.52} ${y - h * 0.3}H${x - w * 0.8}L${x - w * 0.3} ${y - h * 0.62}H${x - w * 0.55}Z" fill="${c}"/>`;
-}
-function starShape(cx, cy, R, r, fill) {
-  let p = '';
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const rad = i % 2 ? r : R;
-    p += `${i ? 'L' : 'M'}${(cx + Math.cos(a) * rad).toFixed(1)} ${(cy + Math.sin(a) * rad).toFixed(1)}`;
-  }
-  return `<path d="${p}Z" fill="${fill}"/>`;
-}
-const LIGHTS = ['#f3cf86', '#ef6f6f', '#6cc3c9', '#d98bb0', '#a8e07f'];
-
-function scene(th) {
-  const u = uid();
-  const r = rng(hashStr(th));
-  const open = '<svg class="scene" viewBox="0 0 400 250" preserveAspectRatio="xMidYMid slice" aria-hidden="true">';
-
-  if (th === 'tree') {
-    const lights = [[178, 84], [192, 90], [208, 89], [222, 83], [160, 136], [178, 144], [196, 148], [214, 146], [232, 140], [140, 194], [160, 200], [182, 204], [204, 205], [226, 202], [248, 197], [266, 190]]
-      .map(([x, y], i) => `<circle class="tw" cx="${x}" cy="${y}" r="3.4" fill="${LIGHTS[i % LIGHTS.length]}"/>`).join('');
-    return open + `
-      <defs><radialGradient id="g${u}" cx=".5" cy=".45" r=".75"><stop offset="0" stop-color="#2a5a4b"/><stop offset="1" stop-color="#0d1c20"/></radialGradient>
-      <radialGradient id="h${u}" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#f3cf86" stop-opacity=".55"/><stop offset="1" stop-color="#f3cf86" stop-opacity="0"/></radialGradient></defs>
-      <rect width="400" height="250" fill="url(#g${u})"/>${stars(r, 34, 150, '#f3cf86')}
-      <circle cx="200" cy="34" r="40" fill="url(#h${u})"/>
-      <path d="M0 214Q200 192 400 214V250H0Z" fill="#e9eef5"/>
-      <path d="M200 40L238 92H222L262 146H244L290 206H110L156 146H138L178 92H162Z" fill="#1f5a45"/>
-      <path d="M200 40L238 92H222L262 146H244L290 206H200Z" fill="#000" opacity=".16"/>
-      <path d="M174 86Q200 100 228 82M152 138Q200 158 240 136M132 192Q200 216 272 186" stroke="#f3cf86" stroke-opacity=".45" stroke-width="1.2" fill="none"/>
-      ${lights}
-      <rect x="192" y="206" width="16" height="12" fill="#5b3a29"/>
-      ${starShape(200, 34, 13, 5.5, '#f3cf86')}
-      <rect x="138" y="200" width="30" height="22" rx="2" fill="#c4473b"/><rect x="150" y="200" width="6" height="22" fill="#f3cf86"/>
-      <rect x="236" y="204" width="24" height="18" rx="2" fill="#e6b65c"/><rect x="246" y="204" width="5" height="18" fill="#c4473b"/>
-      <rect x="168" y="208" width="20" height="14" rx="2" fill="#7fa7d9"/><rect x="176" y="208" width="4" height="14" fill="#f7f0e4"/>
-    </svg>`;
-  }
-
-  if (th === 'cozy') {
-    const bulbs = Array.from({ length: 11 }, (_, i) => {
-      const x = 10 + i * 38; const t = x / 400; const y = 10 + 4 * t * (1 - t) * 26;
-      return `<circle class="tw" cx="${x}" cy="${y.toFixed(1)}" r="4" fill="${LIGHTS[i % LIGHTS.length]}"/>`;
-    }).join('');
-    const flakes = Array.from({ length: 26 }, () => `<circle cx="${(128 + r() * 144).toFixed(1)}" cy="${(40 + r() * 110).toFixed(1)}" r="${(r() * 1.6 + 0.6).toFixed(1)}" fill="#fff" opacity=".85"/>`).join('');
-    return open + `
-      <defs><linearGradient id="w${u}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b2621"/><stop offset="1" stop-color="#2a1514"/></linearGradient>
-      <linearGradient id="n${u}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#101d3b"/><stop offset="1" stop-color="#2f4d7f"/></linearGradient>
-      <radialGradient id="f${u}" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffcf6b" stop-opacity=".6"/><stop offset="1" stop-color="#ffcf6b" stop-opacity="0"/></radialGradient></defs>
-      <rect width="400" height="250" fill="url(#w${u})"/>
-      <rect x="124" y="34" width="152" height="136" fill="url(#n${u})"/>${flakes}
-      <path d="M124 150Q170 138 200 148T276 144V170H124Z" fill="#e9eef5"/>
-      ${pine(160, 152, 34, '#17304a')}${pine(244, 150, 28, '#17304a')}
-      <rect x="124" y="34" width="152" height="136" fill="none" stroke="#e9dcc6" stroke-width="8"/>
-      <path d="M200 34V170M124 100H276" stroke="#e9dcc6" stroke-width="5"/>
-      <rect x="100" y="170" width="200" height="12" rx="2" fill="#e9dcc6"/>
-      <rect y="182" width="400" height="68" fill="#24110f"/>
-      <circle cx="152" cy="122" r="46" fill="url(#f${u})"/>
-      <rect x="144" y="130" width="16" height="40" rx="2" fill="#f7f0e4"/>
-      <path d="M152 112Q158 121 152 128Q146 121 152 112Z" fill="#ffcf6b"/>
-      <rect x="214" y="142" width="34" height="28" rx="5" fill="#c4473b"/>
-      <path d="M248 148Q262 150 258 160T246 164" stroke="#c4473b" stroke-width="5" fill="none"/>
-      <path d="M224 136Q218 128 224 120T224 106M236 136Q230 128 236 120T236 104" stroke="#fff" stroke-opacity=".45" stroke-width="2" fill="none" stroke-linecap="round"/>
-      <path d="M0 10Q200 62 400 10" stroke="#1a0c0a" stroke-width="1.5" fill="none"/>${bulbs}
-    </svg>`;
-  }
-
-  if (th === 'forest') {
-    let far = '', mid = '', near = '';
-    for (let x = -10; x < 420; x += 22) far += pine(x + r() * 10, 176, 40 + r() * 20, '#9a86b0');
-    for (let x = -20; x < 420; x += 34) mid += pine(x + r() * 14, 200, 60 + r() * 26, '#5e5786');
-    for (let x = -30; x < 430; x += 58) near += pine(x + r() * 20, 236, 90 + r() * 40, '#2c3358');
-    return open + `
-      <defs><linearGradient id="d${u}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#27335e"/><stop offset=".55" stop-color="#b9839f"/><stop offset="1" stop-color="#f6c79c"/></linearGradient></defs>
-      <rect width="400" height="250" fill="url(#d${u})"/>${stars(r, 24, 70)}
-      <circle cx="290" cy="168" r="34" fill="#ffe3b0" opacity=".9"/>
-      ${far}<path d="M0 178Q120 168 220 178T400 172V250H0Z" fill="#d8d2e6"/>
-      ${mid}<path d="M0 204Q140 192 260 204T400 198V250H0Z" fill="#ebe7f2"/>
-      ${near}<path d="M0 232Q200 218 400 232V250H0Z" fill="#f7f5fb"/>
-    </svg>`;
-  }
-
-  // night (за замовчуванням)
-  let trees = '';
-  for (let x = 160; x < 410; x += 26) trees += pine(x + r() * 8, 204 + r() * 6, 30 + r() * 22, '#1b2c4d');
-  return open + `
-    <defs><linearGradient id="s${u}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0a1330"/><stop offset="1" stop-color="#34497c"/></linearGradient>
-    <radialGradient id="m${u}" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#f6e7b8" stop-opacity=".35"/><stop offset="1" stop-color="#f6e7b8" stop-opacity="0"/></radialGradient>
-    <radialGradient id="l${u}" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ffcf6b" stop-opacity=".55"/><stop offset="1" stop-color="#ffcf6b" stop-opacity="0"/></radialGradient></defs>
-    <rect width="400" height="250" fill="url(#s${u})"/>${stars(r, 70, 170)}
-    <circle cx="318" cy="58" r="56" fill="url(#m${u})"/>
-    <mask id="c${u}"><rect width="400" height="250" fill="#fff"/><circle cx="328" cy="51" r="18" fill="#000"/></mask><circle cx="318" cy="58" r="20" fill="#f6e7b8" mask="url(#c${u})"/>
-    ${trees}
-    <path d="M0 196Q100 160 210 190T400 184V250H0Z" fill="#cfd9e8"/>
-    <path d="M0 222Q130 196 270 218T400 210V250H0Z" fill="#f1f5fb"/>
-    <circle cx="104" cy="176" r="34" fill="url(#l${u})"/>
-    <rect x="80" y="160" width="48" height="36" fill="#3b2a33"/>
-    <path d="M72 164L104 136L136 164Z" fill="#eef3fa"/>
-    <rect x="96" y="170" width="13" height="13" fill="#ffcf6b"/><path d="M102.5 170V183M96 176.5H109" stroke="#3b2a33" stroke-width="1.5"/>
-    <rect x="116" y="140" width="7" height="14" fill="#3b2a33"/>
-  </svg>`;
-}
-
-function stampHtml(th, val = NEXT_YEAR) {
-  return `<div class="stamp"><div class="stamp-in">${scene(th)}<span class="stamp-val">${esc(val)}</span></div></div>`;
-}
-
-function postmark(text, sub) {
-  const u = uid();
-  return `<svg class="postmark" viewBox="0 0 120 120" aria-hidden="true"><defs><path id="pm${u}" d="M60 60m-44 0a44 44 0 1 1 88 0a44 44 0 1 1-88 0"/></defs>
-    <circle cx="60" cy="60" r="56" fill="none" stroke="currentColor" stroke-width="2.5"/>
-    <circle cx="60" cy="60" r="33" fill="none" stroke="currentColor" stroke-width="1.5"/>
-    <text font-family="Manrope, sans-serif" font-size="10.5" font-weight="700" letter-spacing="2.2" fill="currentColor"><textPath href="#pm${u}">${esc(text)}</textPath></text>
-    <text x="60" y="66" text-anchor="middle" font-family="Cormorant Garamond, serif" font-size="19" font-weight="700" fill="currentColor">${esc(sub)}</text></svg>`;
-}
-
-const ICONS = {
-  card: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="12" width="36" height="26" rx="3"/><path d="M6 15l18 13 18-13"/></svg>',
-  quest: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="15" cy="24" r="8"/><circle cx="15" cy="24" r="2.5"/><path d="M23 24h19M36 24v7M41 24v5"/></svg>',
-  capsule: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 6h22M13 42h22M16 6c0 9 8 12 8 18s-8 9-8 18M32 6c0 9-8 12-8 18s8 9 8 18"/><path d="M19 38h10"/></svg>',
-  cracker: '<svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="17" width="16" height="14" rx="2"/><path d="M16 19L7 14v20l9-5M32 19l9-5v20l-9-5"/></svg>',
-};
-
-// Позиції кульок на ялинці (у % від розміру ялинки), у порядку заповнення
-const ORN_POS = [[39, 36], [61, 36], [50, 57], [50, 21], [28, 57], [72, 57], [39, 81], [61, 81], [18, 81], [82, 81]];
-
-function treeSvg() {
-  const r = rng(42);
-  const lights = Array.from({ length: 26 }, (_, i) => {
-    const tier = i < 6 ? 0 : i < 14 ? 1 : 2;
-    const [ay, by, hw] = [[40, 140, 70], [95, 220, 105], [170, 310, 140]][tier];
-    const y = ay + 20 + r() * (by - ay - 26);
-    const w = ((y - ay) / (by - ay)) * hw * 0.85;
-    return `<circle class="tw" cx="${(150 + (r() * 2 - 1) * w).toFixed(1)}" cy="${y.toFixed(1)}" r="2.4" fill="${LIGHTS[i % LIGHTS.length]}"/>`;
-  }).join('');
-  return `<svg viewBox="0 0 300 360" aria-hidden="true">
-    <defs><radialGradient id="tg" cx=".5" cy=".1" r=".5"><stop offset="0" stop-color="#f3cf86" stop-opacity=".5"/><stop offset="1" stop-color="#f3cf86" stop-opacity="0"/></radialGradient></defs>
-    <circle cx="150" cy="36" r="70" fill="url(#tg)"/>
-    <ellipse cx="150" cy="348" rx="140" ry="10" fill="#000" opacity=".25"/>
-    <rect x="138" y="308" width="24" height="36" fill="#5b3a29"/>
-    <path d="M150 170L290 310H10Z" fill="#1b5040"/>
-    <path d="M150 95L255 220H45Z" fill="#22604c"/>
-    <path d="M150 40L220 140H80Z" fill="#2a7058"/>
-    <path d="M150 40L220 140H150ZM150 95L255 220H150ZM150 170L290 310H150Z" fill="#000" opacity=".14"/>
-    <path d="M80 140Q115 150 150 140T220 140M45 220Q97 232 150 220T255 220M10 310Q80 324 150 310T290 310" stroke="#eef3fa" stroke-width="5" fill="none" stroke-linecap="round" opacity=".85"/>
-    ${lights}
-    ${starShape(150, 34, 18, 7.5, '#f3cf86')}
-  </svg>`;
-}
-
-/* =========================================================
-   Ефекти: сніг, конфеті
+   Ефекти: сніг, конфеті, ноти
    ========================================================= */
 function initSnow() {
   const c = $('#snow');
   const btn = $('#snowToggle');
   const ctx = c.getContext('2d');
-  let W = 0, H = 0, flakes = [], raf = null;
+  let W = 0, H = 0, flakesArr = [], raf = null;
   const pref = store.get('zp-snow');
   let on = pref === null ? !reduced : !!pref;
 
@@ -374,12 +130,12 @@ function initSnow() {
     W = innerWidth; H = innerHeight;
     c.width = W * d; c.height = H * d;
     ctx.setTransform(d, 0, 0, d, 0, 0);
-    flakes = Array.from({ length: Math.min(220, Math.round((W * H) / 12000)) }, () => mk(true));
+    flakesArr = Array.from({ length: Math.min(220, Math.round((W * H) / 12000)) }, () => mk(true));
   }
   function loop() {
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = '#fff';
-    for (const f of flakes) {
+    for (const f of flakesArr) {
       f.y += f.s; f.w += 0.012; f.x += Math.sin(f.w) * 0.35;
       if (f.y > H + 6) Object.assign(f, mk(false));
       ctx.globalAlpha = f.o;
@@ -440,27 +196,104 @@ async function copyText(text, btn) {
   }
 }
 
+/* Кнопка, що показує процес під час довгої дії (генерація файлу тощо). */
+async function busy(btn, fn) {
+  if (btn.disabled) return;
+  const old = btn.innerHTML;
+  btn.disabled = true;
+  btn.textContent = 'Готую…';
+  try { await fn(); } catch (e) { console.error(e); toast('Не вдалося створити файл. Спробуй ще раз.'); }
+  btn.disabled = false;
+  btn.innerHTML = old;
+}
+
+/* =========================================================
+   Музика
+   ========================================================= */
+const box = createMusicBox();
+let fab = null, musicCode = null, previewId = null;
+
+function spawnNote(area) {
+  if (reduced) return;
+  const s = document.createElement('span');
+  s.className = 'fnote';
+  s.textContent = Math.random() < 0.5 ? '♪' : '♫';
+  if (area && document.body.contains(area)) {
+    const r = area.getBoundingClientRect();
+    s.style.left = (r.left + Math.random() * r.width) + 'px';
+    s.style.top = (r.top + r.height * (0.5 + Math.random() * 0.45)) + 'px';
+  } else {
+    s.style.right = (20 + Math.random() * 40) + 'px';
+    s.style.bottom = (70 + Math.random() * 20) + 'px';
+  }
+  document.body.appendChild(s);
+  setTimeout(() => s.remove(), 2600);
+}
+
+function stopMusic() {
+  box.stop();
+  previewId = null;
+  if (fab) { fab.remove(); fab = null; }
+  musicCode = null;
+}
+function updateFab(on) {
+  if (!fab) return;
+  fab.innerHTML = on ? '<span aria-hidden="true">❚❚</span> Пауза' : '<span aria-hidden="true">♪</span> Мелодія';
+  fab.setAttribute('aria-pressed', String(on));
+}
+function startViewerMusic(d, area) {
+  const song = songById(d.s);
+  const onNote = () => { if (Math.random() < 0.5) spawnNote(area); };
+  if (isUrl(d.su)) {
+    box.playUrl(d.su, onNote).catch(() => { if (song) box.playSong(song, onNote); else { toast('Не вдалося відтворити пісню за посиланням'); updateFab(false); } });
+  } else if (song) box.playSong(song, onNote);
+  updateFab(true);
+}
+function hasMusic(d) { return !!(songById(d.s) || isUrl(d.su)); }
+function setupFab(d, code, area) {
+  if (!hasMusic(d)) return;
+  if (fab && musicCode === code) return;
+  stopMusic();
+  musicCode = code;
+  fab = document.createElement('button');
+  fab.type = 'button';
+  fab.className = 'music-fab';
+  fab.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (box.playing) { box.stop(); updateFab(false); } else startViewerMusic(d, area);
+  });
+  document.body.appendChild(fab);
+  updateFab(false);
+}
+
 /* =========================================================
    Роутер
    ========================================================= */
 let pendingScroll = null;
+let viewAbort = null;
 
 async function route() {
   clearTimers();
+  if (viewAbort) viewAbort.abort();
+  viewAbort = new AbortController();
   const h = location.hash.replace(/^#\/?/, '');
   const parts = h.split('/').filter(Boolean);
+  const isViewer = parts[0] === 'v' && parts[1];
+  if (!isViewer || parts[1] !== musicCode) stopMusic();
+  else if (previewId) { box.stop(); previewId = null; }
+  app.removeAttribute('style');
   window.scrollTo(0, 0);
   if (parts[0] === 'create' && FORMATS[parts[1]]) {
     document.body.dataset.view = 'builder';
     document.title = `${FORMATS[parts[1]].title} — Зимова пошта`;
     renderBuilder(parts[1]);
-  } else if (parts[0] === 'v' && parts[1]) {
+  } else if (isViewer) {
     document.body.dataset.view = 'viewer';
     document.title = 'Тобі лист — Зимова пошта';
     await renderViewer(parts[1], parts[2]);
   } else {
     document.body.dataset.view = 'home';
-    document.title = 'Зимова пошта — новорічні листівки, квести та капсули часу';
+    document.title = 'Зимова пошта — новорічні листівки, квести та музичні візитівки';
     renderHome();
     if (pendingScroll) {
       const el = document.getElementById(pendingScroll);
@@ -483,9 +316,46 @@ document.addEventListener('click', (e) => {
   }
 });
 
+/* Прослуховування мелодій у конструкторі та на головній */
+function togglePreview(id, root) {
+  const mark = (pid) => $$('[data-preview]', root).forEach((b) => {
+    const on = b.dataset.preview === pid;
+    b.classList.toggle('playing', on);
+    b.textContent = on ? '❚❚' : '▶';
+    b.setAttribute('aria-pressed', String(on));
+  });
+  if (previewId === id) { box.stop(); previewId = null; mark(null); return; }
+  const song = songById(id);
+  if (!song) return;
+  box.playSong(song, null, false);
+  previewId = id;
+  mark(id);
+}
+
 /* =========================================================
    Головна
    ========================================================= */
+function quickSend(text, type) {
+  const key = 'zp-draft-' + type;
+  const dr = store.get(key) || {};
+  dr.m = text;
+  store.set(key, dr);
+  location.hash = '#/create/' + type;
+}
+
+function wishCardsHtml(catId) {
+  const cat = WISH_CATS.find((c) => c.id === catId) || WISH_CATS[0];
+  return cat.items.map((t, i) => `
+    <article class="wish-card">
+      <p>${esc(t)}</p>
+      <div class="wish-actions">
+        <button type="button" class="btn btn-gold btn-sm" data-send="card" data-cat="${cat.id}" data-i="${i}">Листівкою</button>
+        <button type="button" class="btn btn-ghost btn-sm" data-send="music" data-cat="${cat.id}" data-i="${i}">З мелодією ♪</button>
+        <button type="button" class="icon-btn sm" data-copywish="${cat.id}:${i}" aria-label="Скопіювати текст" title="Скопіювати текст">⧉</button>
+      </div>
+    </article>`).join('');
+}
+
 function renderHome() {
   const fmtCards = Object.entries(FORMATS).map(([k, f]) => `
     <a class="fmt" href="#/create/${k}">
@@ -493,31 +363,33 @@ function renderHome() {
       <div class="fmt-body">
         <h3>${f.name}</h3>
         <p>${f.desc}</p>
-        <div class="fmt-meta"><span>≈ ${f.time} · 1–10 людей</span><span class="fmt-go">Створити →</span></div>
+        <div class="fmt-meta"><span>≈ ${f.time}</span><span class="fmt-go">Створити →</span></div>
       </div>
     </a>`).join('');
 
   const demoNames = ['Мама', 'Тато', 'Оля', 'Дід', 'Сашко', 'Ірина'];
+  const photoStrip = PHOTOS.slice(0, 8).map((p) => `<img src="${p.file}" alt="${esc(p.name)}" loading="lazy">`).join('');
+  const themeCount = Object.keys(THEMES).length + PHOTOS.length;
 
   app.innerHTML = `
   <section class="hero wrap">
     <div class="hero-text">
       <div class="eyebrow">Різдво · Новий рік ${NEXT_YEAR}</div>
       <h1>Запечатай тепло <em>в конверт</em> і надішли тим, кого любиш</h1>
-      <p class="lead">Листівки, квести із загадками, капсули часу та хлопавки з передбаченнями — для однієї людини або для всієї компанії до 10 осіб. Без реєстрації: ти отримуєш посилання, і диво вже в дорозі.</p>
+      <p class="lead">Листівки, музичні візитівки з колядками, квести із загадками, капсули часу та хлопавки з передбаченнями — для однієї людини або для всієї компанії до 10 осіб. Без реєстрації: ти отримуєш посилання, а ще можеш завантажити листівку картинкою.</p>
       <div class="hero-cta">
         <a class="btn btn-gold btn-lg" href="#/create/card">Написати листівку</a>
-        <a class="btn btn-ghost btn-lg" href="#/create/quest">Скласти квест</a>
+        <a class="btn btn-ghost btn-lg" href="#/create/music">♪ Візитівка з мелодією</a>
       </div>
       <ul class="hero-facts">
-        <li><b>4</b>формати</li>
-        <li><b>до 10</b>людей в одному листі</li>
-        <li><b>0</b>реєстрацій</li>
+        <li><b>${themeCount}</b>заставок</li>
+        <li><b>${SONGS.length}</b>колядок</li>
+        <li><b>${WISH_CATS.reduce((n, c) => n + c.items.length, 0)}</b>готових побажань</li>
       </ul>
     </div>
     <div class="hero-art" aria-hidden="true">
-      <div class="ha-card ha-1">${scene('tree')}</div>
-      <div class="ha-card ha-2">${stampHtml('night')}</div>
+      <div class="ha-card ha-1">${bgHtml('tram')}</div>
+      <div class="ha-card ha-2">${stampHtml('village', NEXT_YEAR)}</div>
       <div class="ha-letter"><span class="hand">Мамо, тату, з Різдвом!<br>Цього року ви — моє найбільше диво…</span></div>
       <div class="ha-pm">${postmark('ЗИМОВА ПОШТА • УКРАЇНА • ', NEXT_YEAR)}</div>
     </div>
@@ -525,11 +397,47 @@ function renderHome() {
 
   <section class="section wrap" id="formats">
     <div class="section-head">
-      <div class="eyebrow">Чотири способи здивувати</div>
+      <div class="eyebrow">П’ять способів здивувати</div>
       <h2>Обери, що покласти в конверт</h2>
-      <p>Кожен формат працює і для однієї людини, і для групи. Оформлення — на твій смак: зоряна ніч, ялинка, затишок біля вікна чи зимовий світанок.</p>
+      <p>Кожен формат працює і для однієї людини, і для групи. До будь-якого можна додати мелодію, обрати одну з ${themeCount} заставок або завантажити своє фото.</p>
     </div>
     <div class="formats">${fmtCards}</div>
+  </section>
+
+  <section class="section wrap" id="wishes">
+    <div class="section-head">
+      <div class="eyebrow">Немає часу писати?</div>
+      <h2>Готові побажання</h2>
+      <p>Обери текст — і за хвилину надішли його листівкою чи музичною візитівкою. Ім’я та підпис додаси на наступному кроці, а текст за бажанням підправиш.</p>
+    </div>
+    <div class="chips cat-chips" role="tablist">${WISH_CATS.map((c, i) => `<button type="button" class="chip" role="tab" data-wcat="${c.id}" aria-selected="${i === 0}">${esc(c.name)}</button>`).join('')}</div>
+    <div class="wish-grid" id="wishGrid">${wishCardsHtml(WISH_CATS[0].id)}</div>
+  </section>
+
+  <section class="section wrap" id="music">
+    <div class="music-sec">
+      <div>
+        <div class="section-head" style="margin-bottom:24px">
+          <div class="eyebrow">Візитівка, що звучить</div>
+          <h2>Десять різдвяних мелодій</h2>
+          <p>Класичні колядки, зіграні музичною скринькою. Додай одну до листівки — вона заграє, щойно отримувач відкриє привітання. Або завантаж свою пісню.</p>
+        </div>
+        <a class="btn btn-gold btn-lg" href="#/create/music">Створити музичну візитівку</a>
+      </div>
+      <ol class="song-list">${SONGS.map((s, i) => `
+        <li><button type="button" class="song-play" data-preview="${s.id}" aria-label="Прослухати ${esc(s.title)}">▶</button>
+          <span class="song-n">${pad(i + 1)}</span><span class="song-t"><b>${esc(s.title)}</b><small>${esc(s.sub)}</small></span></li>`).join('')}
+      </ol>
+    </div>
+  </section>
+
+  <section class="section wrap">
+    <div class="section-head">
+      <div class="eyebrow">Заставки</div>
+      <h2>Ілюстрації, святкові фото або твоє власне</h2>
+      <p>${Object.keys(THEMES).length} намальованих сцен — від української різдвяної хати до північного сяйва — і ${PHOTOS.length} затишних святкових фото. А можна завантажити своє.</p>
+    </div>
+    <div class="photo-strip">${photoStrip}</div>
   </section>
 
   <section class="section wrap" id="how">
@@ -538,9 +446,9 @@ function renderHome() {
       <h2>Три кроки до чийогось усміху</h2>
     </div>
     <div class="steps">
-      <div class="step"><div class="step-num">1</div><h3>Обери формат</h3><p>Листівка, квест, капсула часу чи хлопавка. Вирішуй, кому: одній людині чи цілій компанії.</p></div>
-      <div class="step"><div class="step-num">2</div><h3>Напиши від серця</h3><p>Додай текст, загадки чи передбачення, обери оформлення. Праворуч одразу видно, як це виглядатиме.</p></div>
-      <div class="step"><div class="step-num">3</div><h3>Надішли посилання</h3><p>Запечатай конверт і перешли посилання в месенджер. Отримувач відкриє його з будь-якого телефона.</p></div>
+      <div class="step"><div class="step-num">1</div><h3>Обери формат</h3><p>Листівка, візитівка з мелодією, квест, капсула часу чи хлопавка. Вирішуй, кому: одній людині чи цілій компанії.</p></div>
+      <div class="step"><div class="step-num">2</div><h3>Напиши або обери</h3><p>Свій текст чи готове побажання, заставка, шрифт і мелодія. Праворуч одразу видно, як це виглядатиме.</p></div>
+      <div class="step"><div class="step-num">3</div><h3>Надішли чи завантаж</h3><p>Перешли посилання в месенджер або завантаж листівку картинкою з QR-кодом — хоч друкуй і клади під ялинку.</p></div>
     </div>
   </section>
 
@@ -568,10 +476,11 @@ function renderHome() {
     <div class="faq">
       <details><summary>Чи треба реєструватися?</summary><p>Ні. Ти просто заповнюєш форму й отримуєш посилання. Ні пароля, ні пошти, ні оплати.</p></details>
       <details><summary>Де зберігається мій текст?</summary><p>Ніде, окрім самого посилання. Привітання стискається і кодується прямо в адресі сторінки, тож на сервер нічого не потрапляє. Хто має посилання — той може прочитати лист, тому надсилай його лише адресатам.</p></details>
+      <details><summary>Можна додати своє фото чи свою пісню?</summary><p>Так. Файли з телефона чи комп’ютера потрапляють у завантажені листівку (PNG) та візитівку (HTML-файл) — їх можна переслати в будь-якому месенджері. Щоб фото чи пісня були й у звичайному посиланні, встав пряме посилання на файл в інтернеті: сам сайт файлів не зберігає.</p></details>
+      <details><summary>Що можна завантажити?</summary><p>Картинку-листівку PNG з QR-кодом, що веде на онлайн-версію з анімацією, — її можна роздрукувати. Для листівки та музичної візитівки ще й HTML-файл, який відкривається в будь-якому браузері разом із музикою.</p></details>
+      <details><summary>Які мелодії є?</summary><p>Десять класичних різдвяних творів у суспільному надбанні: «Щедрик» Леонтовича, «Тиха ніч», Jingle Bells та інші. Вони звучать як музична скринька прямо в браузері.</p></details>
       <details><summary>Як працює режим для групи?</summary><p>Додай від 2 до 10 імен. Усі отримують одне спільне посилання: відкривається ялинка з кульками, підписаними іменами. Кожен натискає свою кульку і бачить особисте привітання. Також можна скопіювати окреме посилання для кожної людини.</p></details>
       <details><summary>Чи можна підглянути відповіді квесту чи відкрити капсулу раніше?</summary><p>Відповіді не показуються на сторінці, а капсула чесно чекає на свою дату. Але це святкова гра, а не сейф: технічно підкований отримувач теоретично може розкодувати посилання. Не клади туди паролі й секрети.</p></details>
-      <details><summary>Посилання дуже довге. Це нормально?</summary><p>Так, у ньому живе весь твій лист. Месенджери спокійно передають такі посилання. Якщо хочеш коротше — скористайся будь-яким сервісом скорочення посилань.</p></details>
-      <details><summary>Чи можна змінити привітання після відправлення?</summary><p>Посилання — це запечатаний конверт, його вміст не змінюється. Чернетка зберігається у твоєму браузері, тож можна відредагувати її та надіслати нове посилання.</p></details>
     </div>
   </section>
 
@@ -583,6 +492,21 @@ function renderHome() {
       <a class="btn btn-gold btn-lg" href="#/create/card">Почати</a>
     </div>
   </section>`;
+
+  app.addEventListener('click', (e) => {
+    const c = e.target.closest('[data-wcat]');
+    if (c) {
+      $$('[data-wcat]', app).forEach((b) => b.setAttribute('aria-selected', String(b === c)));
+      $('#wishGrid').innerHTML = wishCardsHtml(c.dataset.wcat);
+      return;
+    }
+    const s = e.target.closest('[data-send]');
+    if (s) { const cat = WISH_CATS.find((x) => x.id === s.dataset.cat); quickSend(cat.items[+s.dataset.i], s.dataset.send); return; }
+    const cp = e.target.closest('[data-copywish]');
+    if (cp) { const [cid, i] = cp.dataset.copywish.split(':'); copyText(WISH_CATS.find((x) => x.id === cid).items[+i]); toast('Текст скопійовано'); return; }
+    const p = e.target.closest('[data-preview]');
+    if (p) togglePreview(p.dataset.preview, app);
+  }, { signal: viewAbort.signal });
 }
 
 /* =========================================================
@@ -596,6 +520,10 @@ function defaultState(type) {
     th: FORMATS[type].theme, m: '',
     q: type === 'quest' ? RIDDLES.slice(0, 3).map((r) => ({ ...r })) : [],
     gift: '', d: defaultDate(),
+    fo: 'caveat',
+    h: type === 'card' || type === 'music' ? HEADLINES[0] : '',
+    song: type === 'music' ? 'shchedryk' : '',
+    bgMode: 'theme', imgUrl: '', audioUrl: '',
   };
 }
 
@@ -612,22 +540,72 @@ function quickDates() {
   return list;
 }
 
+const fileToDataUrl = (f) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(f); });
+async function fileToImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = await loadImage(url);
+    const max = 1600;
+    const s = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(im.naturalWidth * s);
+    c.height = Math.round(im.naturalHeight * s);
+    c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.86);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+const WISH_DEFAULT_CAT = { card: 'parents', music: 'faith', quest: 'friends', capsule: 'future', cracker: 'short' };
+
 function renderBuilder(type) {
   const F = FORMATS[type];
   const KEY = 'zp-draft-' + type;
   const saved = store.get(KEY);
   const st = Object.assign(defaultState(type), saved && typeof saved === 'object' ? saved : {});
+  st.img = ''; st.audio = null; // файли не зберігаємо в чернетці
   if (!Array.isArray(st.people) || !st.people.length) st.people = [{ n: '', x: '' }];
-  if (!THEMES[st.th]) st.th = F.theme;
-  const save = () => store.set(KEY, st);
+  if (!THEMES[st.th] && !PHOTO_BY_ID[st.th]) st.th = F.theme;
+  if (!FONTS[st.fo]) st.fo = 'caveat';
+  if (typeof st.h !== 'string') st.h = '';
+  if (st.bgMode === 'own' && !st.imgUrl) st.bgMode = 'theme';
+  if (st.song === 'own' && !st.audioUrl) st.song = type === 'music' ? 'shchedryk' : '';
+  if (st.song && st.song !== 'own' && !songById(st.song)) st.song = type === 'music' ? 'shchedryk' : '';
+  if (type === 'music' && !st.song) st.song = 'shchedryk';
+  let tab = st.bgMode === 'own' ? 'own' : PHOTO_BY_ID[st.th] ? 'photo' : 'art';
+  const save = () => { const { img, audio, ...rest } = st; store.set(KEY, rest); };
+  const ownImg = () => (st.bgMode === 'own' ? (st.img || (isUrl(st.imgUrl.trim()) ? st.imgUrl.trim() : '')) : '');
+  const hasHead = type === 'card' || type === 'music';
+
+  const wishBlock = `
+    <div class="wish-tools">
+      <button type="button" class="btn btn-ghost btn-sm" data-wishes aria-expanded="false">✦ Готові побажання</button>
+    </div>
+    <div class="wishlib" id="wishlib" hidden></div>`;
+
+  const headField = hasHead ? `
+    <fieldset>
+      <legend>Заголовок</legend>
+      <div class="chips">${HEADLINES.map((h) => `<button type="button" class="chip" data-head="${esc(h)}">${h ? esc(h) : 'Без заголовка'}</button>`).join('')}</div>
+      <label class="field" style="margin-top:12px"><span class="sr-only">Свій заголовок</span>
+        <input data-k="h" maxlength="40" value="${esc(st.h)}" placeholder="Або напиши свій заголовок"></label>
+    </fieldset>` : '';
 
   const typeFields = {
     card: `
+      ${headField}
       <fieldset>
         <legend>Текст листівки</legend>
         <label class="field"><span class="sr-only">Текст листівки</span>
-          <textarea data-k="m" rows="6" maxlength="1200" placeholder="Напиши те, що давно хотілося сказати…">${esc(st.m)}</textarea></label>
-        <button type="button" class="link-btn" data-suggest>✦ Підказати текст</button>
+          <textarea data-k="m" rows="6" maxlength="1200" placeholder="Напиши те, що давно хотілося сказати, або обери готове побажання…">${esc(st.m)}</textarea></label>
+        ${wishBlock}
+      </fieldset>`,
+    music: `
+      ${headField}
+      <fieldset>
+        <legend>Текст візитівки</legend>
+        <label class="field"><span class="sr-only">Текст візитівки</span>
+          <textarea data-k="m" rows="5" maxlength="800" placeholder="Кілька теплих слів, які з’являться під музику…">${esc(st.m)}</textarea></label>
+        ${wishBlock}
       </fieldset>`,
     quest: `
       <fieldset>
@@ -643,7 +621,8 @@ function renderBuilder(type) {
         <legend>Фінал</legend>
         <label class="field"><span>Послання в подарунковій коробці</span>
           <textarea data-k="m" rows="4" maxlength="1000" placeholder="Ти впорав(ла)ся! Це було просто, бо ти знаєш мене найкраще…">${esc(st.m)}</textarea></label>
-        <label class="field"><span>Де шукати справжній подарунок (необов’язково)</span>
+        ${wishBlock}
+        <label class="field" style="margin-top:14px"><span>Де шукати справжній подарунок (необов’язково)</span>
           <input data-k="gift" maxlength="200" value="${esc(st.gift)}" placeholder="Наприклад: зазирни за книжкову полицю у вітальні"></label>
       </fieldset>`,
     capsule: `
@@ -651,7 +630,8 @@ function renderBuilder(type) {
         <legend>Лист у капсулі</legend>
         <label class="field"><span class="sr-only">Текст листа</span>
           <textarea data-k="m" rows="7" maxlength="1500" placeholder="Привіт із минулого! Коли ти читатимеш це, вже буде ${NEXT_YEAR}-й…">${esc(st.m)}</textarea></label>
-        <label class="field"><span>Коли відкрити</span>
+        ${wishBlock}
+        <label class="field" style="margin-top:14px"><span>Коли відкрити</span>
           <input type="datetime-local" data-k="d" value="${esc(st.d)}"></label>
         <div class="chips">${quickDates().map(([l, v]) => `<button type="button" class="chip" data-date="${v}">${l}</button>`).join('')}</div>
         <p class="note">Час рахується за годинником отримувача: «опівночі» настане в кожного у його власну північ.</p>
@@ -661,9 +641,16 @@ function renderBuilder(type) {
         <legend>Привітання після «бах!»</legend>
         <label class="field"><span class="sr-only">Привітання</span>
           <textarea data-k="m" rows="3" maxlength="600" placeholder="Коротке привітання, яке з’явиться після хлопавки (необов’язково)">${esc(st.m)}</textarea></label>
+        ${wishBlock}
         <p class="note">Своє передбачення можна вписати вище, біля імені. Хто залишиться без нього, отримає випадкове з нашої колекції (${PREDICTIONS.length} штуки, жартівливі й теплі).</p>
       </fieldset>`,
   };
+
+  const songRows = [
+    ...(type === 'music' ? [] : ['<div class="song" data-row=""><span class="song-play muted" aria-hidden="true">—</span><button type="button" class="song-t" data-pick=""><b>Без мелодії</b><small>Тиша теж буває святковою</small></button></div>']),
+    ...SONGS.map((s) => `<div class="song" data-row="${s.id}"><button type="button" class="song-play" data-preview="${s.id}" aria-label="Прослухати ${esc(s.title)}">▶</button><button type="button" class="song-t" data-pick="${s.id}"><b>${esc(s.title)}</b><small>${esc(s.sub)}</small></button></div>`),
+    '<div class="song" data-row="own"><span class="song-play muted" aria-hidden="true">★</span><button type="button" class="song-t" data-pick="own"><b>Своя пісня</b><small>Завантаж файл або встав посилання</small></button></div>',
+  ].join('');
 
   app.innerHTML = `
   <section class="builder wrap">
@@ -688,11 +675,40 @@ function renderBuilder(type) {
           <label class="field"><span class="sr-only">Від кого</span>
             <input data-k="from" maxlength="60" value="${esc(st.from)}" placeholder="Твоє ім’я або «Твоя сестра Марта»"></label>
         </fieldset>
-        <fieldset>
-          <legend>Оформлення</legend>
-          <div class="themes">${Object.entries(THEMES).map(([k, n]) => `<button type="button" class="theme-opt" data-theme="${k}" aria-label="${n}">${scene(k)}<span>${n}</span></button>`).join('')}</div>
-        </fieldset>
         ${typeFields[type]}
+        <fieldset>
+          <legend>Заставка</legend>
+          <div class="tabs" role="tablist">
+            <button type="button" role="tab" data-tab="art">Ілюстрації · ${Object.keys(THEMES).length}</button>
+            <button type="button" role="tab" data-tab="photo">Фото · ${PHOTOS.length}</button>
+            <button type="button" role="tab" data-tab="own">Своє фото</button>
+          </div>
+          <div class="themes" data-pane="art">${Object.entries(THEMES).map(([k, n]) => `<button type="button" class="theme-opt" data-theme="${k}" aria-label="${esc(n)}">${scene(k)}<span>${esc(n)}</span></button>`).join('')}</div>
+          <div class="themes" data-pane="photo">${PHOTOS.map((p) => `<button type="button" class="theme-opt" data-theme="${p.id}" aria-label="${esc(p.name)}"><img src="${p.file}" alt="" loading="lazy"><span>${esc(p.name)}</span></button>`).join('')}</div>
+          <div class="own-pane" data-pane="own">
+            <label class="upload"><input type="file" accept="image/*" data-file="img"><span>📷 Обрати фото з пристрою</span></label>
+            <div class="note" id="imgInfo"></div>
+            <label class="field" style="margin-top:12px"><span>або посилання на зображення в інтернеті</span>
+              <input data-k="imgUrl" inputmode="url" maxlength="600" value="${esc(st.imgUrl)}" placeholder="https://…/foto.jpg"></label>
+            <p class="note">Фото з пристрою потрапить у завантажені листівку та візитівку. Щоб воно було видно й за посиланням, встав пряме посилання на зображення.</p>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Шрифт тексту</legend>
+          <div class="fonts">${Object.entries(FONTS).map(([k, f]) => `<button type="button" class="font-opt" data-font="${k}" style="font-family:${f.css};font-style:${f.style || 'normal'}"><b style="font-size:${Math.round(30 * f.scale)}px">З Різдвом!</b><span>${f.name}</span></button>`).join('')}</div>
+        </fieldset>
+        <fieldset>
+          <legend>Мелодія</legend>
+          <p class="note" style="margin:-6px 0 12px">${type === 'music' ? 'Обери колядку — вона зазвучить, щойно отримувач відкриє візитівку. Натисни ▶, щоб прослухати.' : 'Необов’язково: мелодія заграє, коли отримувач торкнеться екрана. Натисни ▶, щоб прослухати.'}</p>
+          <div class="songs">${songRows}</div>
+          <div class="own-audio" id="ownAudio">
+            <label class="upload"><input type="file" accept="audio/*" data-file="audio"><span>🎵 Обрати аудіофайл (mp3, m4a…)</span></label>
+            <div class="note" id="audioInfo"></div>
+            <label class="field" style="margin-top:12px"><span>або пряме посилання на аудіофайл</span>
+              <input data-k="audioUrl" inputmode="url" maxlength="600" value="${esc(st.audioUrl)}" placeholder="https://…/song.mp3"></label>
+            <p class="note">Файл із пристрою звучатиме в завантаженій HTML-візитівці. Щоб пісня грала й за посиланням, встав пряме посилання на аудіофайл.</p>
+          </div>
+        </fieldset>
         <div class="form-error" id="err" role="alert"></div>
         <div class="submit-row">
           <button class="btn btn-gold btn-lg" type="submit">Запечатати й отримати посилання</button>
@@ -711,6 +727,7 @@ function renderBuilder(type) {
 
   const form = $('#form');
   const audBox = $('#aud-box');
+  let wishCat = WISH_DEFAULT_CAT[type];
 
   function renderAud() {
     $$('[data-aud]', form).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.aud === st.aud)));
@@ -737,14 +754,22 @@ function renderBuilder(type) {
     }
   }
 
-  function renderThemes() {
-    $$('[data-theme]', form).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.theme === st.th)));
+  function renderLook() {
+    $$('[data-tab]', form).forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+    $$('[data-pane]', form).forEach((p) => { p.hidden = p.dataset.pane !== tab; });
+    $$('[data-theme]', form).forEach((b) => b.setAttribute('aria-pressed', String(st.bgMode === 'theme' && b.dataset.theme === st.th)));
+    $$('[data-font]', form).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.font === st.fo)));
+    $$('[data-head]', form).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.head === st.h)));
+    $$('[data-row]', form).forEach((r) => r.setAttribute('aria-selected', String(r.dataset.row === st.song)));
+    $('#ownAudio').hidden = st.song !== 'own';
+    $('#imgInfo').innerHTML = st.img ? '✓ Фото додано. <button type="button" class="link-btn" data-clear="img">Прибрати</button>' : '';
+    $('#audioInfo').innerHTML = st.audio ? `✓ ${esc(st.audio.name)} <button type="button" class="link-btn" data-preview-own>▶ Прослухати</button> <button type="button" class="link-btn" data-clear="audio">Прибрати</button>` : '';
   }
 
   function renderSteps() {
-    const box = $('#steps');
-    if (!box) return;
-    box.innerHTML = st.q.map((s, i) => `
+    const boxEl = $('#steps');
+    if (!boxEl) return;
+    boxEl.innerHTML = st.q.map((s, i) => `
       <div class="step-ed">
         <div class="step-ed-head"><span class="eyebrow">Загадка ${i + 1}</span>
           <button type="button" class="icon-btn sm" data-del-step="${i}" aria-label="Видалити загадку ${i + 1}" ${st.q.length <= 1 ? 'disabled' : ''}>×</button></div>
@@ -759,29 +784,41 @@ function renderBuilder(type) {
     $('[data-lib]', form).disabled = full;
   }
 
+  function renderWishLib() {
+    const lib = $('#wishlib');
+    const cat = WISH_CATS.find((c) => c.id === wishCat) || WISH_CATS[0];
+    lib.innerHTML = `
+      <div class="chips">${WISH_CATS.map((c) => `<button type="button" class="chip" data-wishcat="${c.id}" aria-pressed="${c.id === cat.id}">${esc(c.name)}</button>`).join('')}</div>
+      <div class="wish-list">${cat.items.map((t, i) => `<button type="button" class="wish-item${t === st.m ? ' chosen' : ''}" data-wish="${i}">${esc(t)}</button>`).join('')}</div>`;
+  }
+
   function preview() {
     const name = st.aud === 'one' ? (st.people[0].n.trim() || 'Ім’я отримувача') + ',' : (st.g.trim() || 'Дорогі мої');
-    const placeholder = { card: 'Тут з’явиться твій текст…', quest: 'Послання, що чекає у фіналі квесту…', capsule: 'Лист, який відкриється в обраний день…', cracker: 'Бах! І передбачення на рік…' }[type];
+    const placeholder = { card: 'Тут з’явиться твій текст…', music: 'Тут з’явиться твій текст під музику…', quest: 'Послання, що чекає у фіналі квесту…', capsule: 'Лист, який відкриється в обраний день…', cracker: 'Бах! І передбачення на рік…' }[type];
     const msg = st.m.trim() || placeholder;
-    let meta = '';
-    if (type === 'quest') { const n = st.q.length; meta = `${n} ${plural(n, ['загадка', 'загадки', 'загадок'])} · ${n} ${plural(n, ['вогник', 'вогники', 'вогників'])} на гірлянді`; }
-    if (type === 'capsule') meta = 'Відкриється: ' + fmtDate(st.d);
+    const meta = [];
+    if (type === 'quest') { const n = st.q.length; meta.push(`${n} ${plural(n, ['загадка', 'загадки', 'загадок'])} · ${n} ${plural(n, ['вогник', 'вогники', 'вогників'])} на гірлянді`); }
+    if (type === 'capsule') meta.push('Відкриється: ' + fmtDate(st.d));
     if (type === 'cracker') {
       const list = st.aud === 'one' ? st.people.slice(0, 1) : st.people;
       const own = list.filter((p) => p.x.trim()).length;
-      meta = own ? `Власних передбачень: ${own} з ${list.length}, решта — з колекції` : 'Передбачення — випадкові з колекції';
+      meta.push(own ? `Власних передбачень: ${own} з ${list.length}, решта — з колекції` : 'Передбачення — випадкові з колекції');
     }
-    if (st.aud === 'group') meta = (meta ? meta + ' · ' : '') + 'Кожен знайде свою кульку на ялинці';
+    if (st.song === 'own') meta.push('♪ Своя пісня' + (st.audio ? `: ${st.audio.name}` : ''));
+    else if (st.song) meta.push('♪ ' + songById(st.song).title);
+    if (st.aud === 'group') meta.push('Кожен знайде свою кульку на ялинці');
     const chips = st.aud === 'group' ? `<div class="pv-chips">${st.people.map((p) => `<span>${esc(p.n.trim() || '…')}</span>`).join('')}</div>` : '';
-    $('#preview').innerHTML = `
+    const pv = $('#preview');
+    applyFont(pv, st.fo);
+    pv.innerHTML = `
       <div class="pv">
-        <div class="pv-scene">${scene(st.th)}<span class="pv-badge">${F.name}</span></div>
+        <div class="pv-scene">${bgHtml(st.th, ownImg())}<span class="pv-badge">${F.name}</span>${hasHead && st.h.trim() ? `<div class="scene-head">${esc(st.h.trim())}</div>` : ''}</div>
         <div class="pv-body">
           <div class="pv-to hand">${esc(name)}</div>
           <div class="pv-msg hand">${nl2br(msg.length > 240 ? msg.slice(0, 240) + '…' : msg)}</div>
           <div class="pv-from hand">— ${esc(st.from.trim() || 'Твоє ім’я')}</div>
           ${chips}
-          ${meta ? `<div class="pv-meta">${esc(meta)}</div>` : ''}
+          ${meta.length ? `<div class="pv-meta">${esc(meta.join(' · '))}</div>` : ''}
         </div>
       </div>`;
   }
@@ -797,7 +834,7 @@ function renderBuilder(type) {
       if (filled < st.people.length) return 'Заповни імена всіх учасників або видали порожні рядки.';
     }
     if (!st.from.trim()) return 'Підпишись — від кого це привітання?';
-    if (type === 'card' && !st.m.trim()) return 'Напиши текст листівки.';
+    if ((type === 'card' || type === 'music') && !st.m.trim()) return 'Напиши текст або обери готове побажання.';
     if (type === 'capsule' && !st.m.trim()) return 'Напиши лист для капсули.';
     if (type === 'quest') {
       const bad = st.q.findIndex((s) => !s.q.trim() || !s.a.trim());
@@ -809,6 +846,14 @@ function renderBuilder(type) {
       if (!st.d || isNaN(t)) return 'Обери дату відкриття капсули.';
       if (t <= Date.now()) return 'Дата відкриття має бути в майбутньому.';
     }
+    if (st.bgMode === 'own') {
+      if (st.imgUrl.trim() && !isUrl(st.imgUrl.trim())) return 'Посилання на зображення має починатися з https://';
+      if (!st.img && !st.imgUrl.trim()) return 'Обери своє фото або встав посилання на зображення.';
+    }
+    if (st.song === 'own') {
+      if (st.audioUrl.trim() && !isUrl(st.audioUrl.trim())) return 'Посилання на аудіо має починатися з https://';
+      if (!st.audio && !st.audioUrl.trim()) return 'Обери свій аудіофайл або встав посилання на пісню.';
+    }
     return '';
   }
 
@@ -818,6 +863,11 @@ function renderBuilder(type) {
     const d = { v: 1, t: type, f: st.from.trim(), th: st.th, p: list, c: toLocalInput(new Date()).slice(0, 10) };
     if (st.aud === 'group' && st.g.trim()) d.g = st.g.trim();
     if (st.m.trim()) d.m = st.m.trim();
+    if (st.fo !== 'caveat') d.fo = st.fo;
+    if (hasHead && st.h.trim()) d.h = st.h.trim();
+    if (st.song && st.song !== 'own') d.s = st.song;
+    if (st.song === 'own' && isUrl(st.audioUrl.trim())) d.su = st.audioUrl.trim();
+    if (st.bgMode === 'own' && isUrl(st.imgUrl.trim())) d.bg = st.imgUrl.trim();
     if (type === 'quest') {
       d.q = st.q.map((s) => { const o = { q: s.q.trim(), a: s.a.trim() }; if ((s.h || '').trim()) o.h = s.h.trim(); return o; });
       if (st.gift.trim()) d.gf = st.gift.trim();
@@ -825,6 +875,8 @@ function renderBuilder(type) {
     if (type === 'capsule') d.d = st.d;
     return d;
   }
+
+  let last = null; // { data, url }
 
   async function submit() {
     const err = validate();
@@ -834,7 +886,12 @@ function renderBuilder(type) {
     const code = await encode(data);
     const base = location.href.split('#')[0];
     const url = `${base}#/v/${code}`;
+    last = { data, url };
     const group = data.p.length > 1;
+    const both = type === 'card' || type === 'music';
+    const warn = [];
+    if (st.bgMode === 'own' && st.img && !data.bg) warn.push(`Твоє фото є лише в завантажених файлах. За посиланням буде заставка «${esc(themeName(st.th))}».`);
+    if (st.song === 'own' && st.audio && !data.su) warn.push('Твоя пісня звучить лише в завантаженій HTML-візитівці. За посиланням мелодії не буде.');
     $('#result').innerHTML = `
       <div class="panel result">
         <h3>Конверт запечатано!</h3>
@@ -844,10 +901,26 @@ function renderBuilder(type) {
           <a class="btn btn-ghost btn-sm" href="${esc(url)}" target="_blank" rel="noopener">Переглянути як отримувач ↗</a>
           ${navigator.share ? `<button type="button" class="btn btn-ghost btn-sm" data-share="${esc(url)}">Поділитися…</button>` : ''}
         </div>
-        ${group ? `<ul class="plinks"><li class="muted small">Або окреме посилання для кожного:</li>${data.p.map((p, i) => `<li><span>${esc(p.n)}</span><button type="button" class="btn btn-ghost" data-copy="${esc(url + '/' + i)}">Копіювати</button></li>`).join('')}</ul>` : ''}
+        <div class="dl-box">
+          <div class="dl-title">Завантажити</div>
+          <div class="row">
+            <button type="button" class="btn btn-gold btn-sm" data-dl="png">⬇ Листівка-картинка (PNG)</button>
+            ${both ? '<button type="button" class="btn btn-ghost btn-sm" data-dl="html">⬇ Візитівка з музикою (HTML)</button>' : ''}
+          </div>
+          <p class="len-note">${both ? 'PNG можна роздрукувати: на ній є QR-код онлайн-версії. HTML-файл відкривається в будь-якому браузері разом із музикою.' : 'Картинка-запрошення з QR-кодом, без спойлерів: її можна роздрукувати й покласти під ялинку.'}</p>
+        </div>
+        ${warn.length ? `<div class="warn">${warn.map((w) => `<p>⚠ ${w}</p>`).join('')}</div>` : ''}
+        ${group ? `<ul class="plinks"><li class="muted small">Або окремо для кожного:</li>${data.p.map((p, i) => `<li><span>${esc(p.n)}</span><span class="row"><button type="button" class="btn btn-ghost" data-copy="${esc(url + '/' + i)}">Посилання</button><button type="button" class="btn btn-ghost" data-dl="png" data-person="${i}" aria-label="Завантажити картинку для ${esc(p.n)}">PNG</button>${both ? `<button type="button" class="btn btn-ghost" data-dl="html" data-person="${i}" aria-label="Завантажити візитівку для ${esc(p.n)}">HTML</button>` : ''}</span></li>`).join('')}</ul>` : ''}
         <p class="len-note">Довжина посилання: ${url.length} символів. Увесь лист — усередині нього, на сервері нічого не зберігається.</p>
       </div>`;
     $('#result').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+  }
+
+  function exportData() {
+    const d = { ...last.data };
+    const img = ownImg();
+    if (img) d.bg = img;
+    return d;
   }
 
   form.addEventListener('input', (e) => {
@@ -856,19 +929,34 @@ function renderBuilder(type) {
     else if (t.dataset.p !== undefined) st.people[+t.dataset.p][t.dataset.f] = t.value;
     else if (t.dataset.q !== undefined) st.q[+t.dataset.q][t.dataset.f] = t.value;
     else return;
-    if (t.dataset.f === 'n' && st.aud === 'group') $('.people-head span', form).textContent = `Учасники · ${st.people.length}/10`;
+    if (t.dataset.k === 'imgUrl') { st.bgMode = t.value.trim() || st.img ? 'own' : 'theme'; renderLook(); }
+    if (t.dataset.k === 'h') renderLook();
     refresh();
   });
 
-  form.addEventListener('change', (e) => {
+  form.addEventListener('change', async (e) => {
     const sel = e.target.closest('[data-lib]');
-    if (!sel || sel.value === '') return;
-    if (st.q.length < 7) st.q.push({ ...RIDDLES[+sel.value] });
-    sel.value = '';
-    renderSteps(); refresh();
+    if (sel && sel.value !== '') {
+      if (st.q.length < 7) st.q.push({ ...RIDDLES[+sel.value] });
+      sel.value = '';
+      renderSteps(); refresh();
+      return;
+    }
+    const inp = e.target.closest('[data-file]');
+    if (!inp || !inp.files || !inp.files[0]) return;
+    const file = inp.files[0];
+    inp.value = '';
+    if (inp.dataset.file === 'img') {
+      if (!/^image\//.test(file.type)) { toast('Це не схоже на зображення'); return; }
+      try { st.img = await fileToImage(file); st.bgMode = 'own'; } catch { toast('Не вдалося прочитати фото'); return; }
+    } else {
+      if (file.size > 15 * 1024 * 1024) { toast('Файл завеликий: до 15 МБ'); return; }
+      st.audio = { data: await fileToDataUrl(file), name: file.name };
+      st.song = 'own';
+    }
+    renderLook(); refresh();
   });
 
-  let wishIdx = Math.floor(Math.random() * WISHES.length);
   form.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b || b.type === 'submit') return;
@@ -886,11 +974,40 @@ function renderBuilder(type) {
     } else if (ds.delPerson !== undefined) {
       st.people.splice(+ds.delPerson, 1);
       renderAud();
+    } else if (ds.tab) {
+      tab = ds.tab; renderLook(); return;
     } else if (ds.theme) {
-      st.th = ds.theme; renderThemes();
-    } else if (ds.suggest !== undefined) {
-      st.m = WISHES[wishIdx++ % WISHES.length];
-      $('[data-k="m"]', form).value = st.m;
+      st.th = ds.theme; st.bgMode = 'theme'; renderLook();
+    } else if (ds.font) {
+      st.fo = ds.font; renderLook();
+    } else if (ds.head !== undefined) {
+      st.h = ds.head; const hi = $('[data-k="h"]', form); if (hi) hi.value = st.h; renderLook();
+    } else if (ds.pick !== undefined) {
+      st.song = ds.pick; renderLook();
+    } else if (ds.preview) {
+      togglePreview(ds.preview, form); return;
+    } else if (ds.previewOwn !== undefined) {
+      if (previewId === 'own') { box.stop(); previewId = null; } else { box.playUrl(st.audio.data).catch(() => toast('Браузер не може відтворити цей файл')); previewId = 'own'; }
+      return;
+    } else if (ds.clear) {
+      if (ds.clear === 'img') { st.img = ''; if (!st.imgUrl.trim()) st.bgMode = 'theme'; }
+      else { st.audio = null; if (previewId === 'own') { box.stop(); previewId = null; } }
+      renderLook();
+    } else if (ds.wishes !== undefined) {
+      const lib = $('#wishlib');
+      lib.hidden = !lib.hidden;
+      b.setAttribute('aria-expanded', String(!lib.hidden));
+      if (!lib.hidden) renderWishLib();
+      return;
+    } else if (ds.wishcat) {
+      wishCat = ds.wishcat; renderWishLib(); return;
+    } else if (ds.wish !== undefined) {
+      const cat = WISH_CATS.find((c) => c.id === wishCat) || WISH_CATS[0];
+      st.m = cat.items[+ds.wish];
+      const ta = $('[data-k="m"]', form);
+      ta.value = st.m;
+      ta.classList.remove('flash'); void ta.offsetWidth; ta.classList.add('flash');
+      $$('.wish-item', form).forEach((w) => w.classList.toggle('chosen', w === b));
     } else if (ds.addStep !== undefined) {
       if (st.q.length < 7) st.q.push({ q: '', a: '', h: '' });
       renderSteps();
@@ -912,12 +1029,27 @@ function renderBuilder(type) {
 
   $('#result').addEventListener('click', (e) => {
     const c = e.target.closest('[data-copy]');
-    if (c) return copyText(c.dataset.copy, c);
+    if (c) { copyText(c.dataset.copy, c); return; }
     const s = e.target.closest('[data-share]');
-    if (s) navigator.share({ title: 'Тобі лист із Зимової пошти', text: 'Відкрий, у мене для тебе дещо є ✨', url: s.dataset.share }).catch(() => {});
+    if (s) { navigator.share({ title: 'Тобі лист із Зимової пошти', text: 'Відкрий, у мене для тебе дещо є ✨', url: s.dataset.share }).catch(() => {}); return; }
+    const dl = e.target.closest('[data-dl]');
+    if (!dl || !last) return;
+    const d = exportData();
+    const idx = dl.dataset.person;
+    const group = d.p.length > 1;
+    const person = idx !== undefined ? d.p[+idx] : group ? null : d.p[0];
+    const url = idx !== undefined ? `${last.url}/${idx}` : last.url;
+    const fname = (person ? person.n : 'grupa').replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase();
+    if (dl.dataset.dl === 'png') busy(dl, () => exportPng(d, person, url, `lystivka-${fname}.png`));
+    else busy(dl, () => exportHtml(d, person, {
+      imgData: st.bgMode === 'own' ? st.img : null,
+      audioData: st.song === 'own' && st.audio ? st.audio.data : null,
+      audioName: st.audio ? st.audio.name : '',
+      fileName: `vizytivka-${fname}.html`,
+    }));
   });
 
-  renderAud(); renderThemes(); renderSteps(); preview();
+  renderAud(); renderLook(); renderSteps(); preview();
 }
 
 /* =========================================================
@@ -927,9 +1059,15 @@ async function renderViewer(code, idxStr) {
   let d;
   try { d = await decode(code); } catch { d = null; }
   if (!d || !FORMATS[d.t] || !Array.isArray(d.p) || !d.p.length) return renderBroken();
+  if (d.bg && !isUrl(d.bg)) delete d.bg;
+  applyFont(app, d.fo);
 
   const group = d.p.length > 1;
-  if (group && idxStr === undefined) return renderPicker(d, code);
+  if (group && idxStr === undefined) {
+    renderPicker(d, code);
+    if (d.t !== 'music') armMusic(d, code);
+    return;
+  }
 
   const i = Math.max(0, Math.min(d.p.length - 1, parseInt(idxStr, 10) || 0));
   const ctx = {
@@ -939,6 +1077,16 @@ async function renderViewer(code, idxStr) {
     key: `zp-${d.t}-${hashStr(code)}-${i}`,
   };
   VIEWS[d.t](d, ctx);
+  if (d.t !== 'music') armMusic(d, code);
+}
+
+/* Мелодія для звичайних форматів: кнопка внизу + старт від першого дотику (браузери не дозволяють автоплей). */
+function armMusic(d, code) {
+  if (!hasMusic(d)) return;
+  setupFab(d, code, null);
+  if (!box.playing) {
+    app.addEventListener('pointerdown', () => { if (!box.playing && fab) startViewerMusic(d, null); }, { once: true, signal: viewAbort.signal });
+  }
 }
 
 function renderBroken() {
@@ -956,6 +1104,14 @@ const ctaHtml = () => `
     <p>Захотілося й собі когось порадувати?</p>
     <a class="btn btn-ghost" href="#/">Створити своє привітання</a>
   </div>`;
+
+const saveBtnHtml = () => '<button type="button" class="btn btn-ghost btn-sm" data-save>⬇ Зберегти листівку (PNG)</button>';
+function wireSave(d, person) {
+  app.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-save]');
+    if (b) busy(b, () => exportPng(d, person, location.href, 'lystivka.png'));
+  }, { signal: viewAbort.signal });
+}
 
 function renderPicker(d, code) {
   app.innerHTML = `
@@ -975,7 +1131,7 @@ function typeText(el, text, done) {
   const stepN = Math.max(1, Math.ceil(text.length / 170));
   let i = 0;
   const skip = () => { i = text.length; };
-  el.closest('.card-full, .paper-card')?.addEventListener('click', skip, { once: true });
+  el.closest('.card-full, .paper-card, .vcard')?.addEventListener('click', skip, { once: true });
   const t = every(() => {
     i = Math.min(text.length, i + stepN);
     el.textContent = text.slice(0, i);
@@ -993,11 +1149,11 @@ function viewCard(d, ctx) {
       <div class="env-wrap">
         <div class="env" id="env">
           <div class="env-back"></div>
-          <div class="env-letter">${scene(d.th)}</div>
+          <div class="env-letter">${bgHtml(d.th, d.bg)}</div>
           <div class="env-front">
             <div class="env-addr"><span class="small">Кому</span><span class="hand big">${esc(p.n)}</span><span class="small">Від: ${esc(d.f)}</span></div>
             <div class="env-pm">${postmark('ЗИМОВА ПОШТА • УКРАЇНА • ', NEXT_YEAR)}</div>
-            <div class="env-stamp">${stampHtml(d.th)}</div>
+            <div class="env-stamp">${stampHtml(d.th, NEXT_YEAR, d.bg)}</div>
           </div>
           <div class="env-flap"></div>
           <button class="seal" id="seal" aria-label="Зламати печатку й відкрити конверт">З</button>
@@ -1018,7 +1174,7 @@ function showCard(d, ctx) {
     <section class="stage">
       ${ctx.back}
       <article class="card-full reveal">
-        <div class="card-scene">${scene(d.th)}</div>
+        <div class="card-scene">${bgHtml(d.th, d.bg)}${d.h ? `<div class="scene-head">${esc(d.h)}</div>` : ''}</div>
         <div class="card-paper">
           ${d.g ? `<div class="card-sub">${esc(d.g)}</div>` : ''}
           <div class="card-to hand">${esc(p.n)},</div>
@@ -1027,10 +1183,54 @@ function showCard(d, ctx) {
           <div class="card-from hand later">— ${esc(d.f)}</div>
         </div>
       </article>
+      <div class="later actions">${saveBtnHtml()}</div>
       <div class="later">${ctaHtml()}</div>
     </section>`;
+  wireSave(d, p);
   later(() => confetti(), 400);
   typeText($('#typed'), d.m || '', () => showLater());
+}
+
+/* ---------- Музична візитівка ---------- */
+function viewMusic(d, ctx) {
+  const p = ctx.person;
+  const song = songById(d.s);
+  const label = song ? `${song.title} · ${song.sub}` : isUrl(d.su) ? 'Мелодія від відправника' : '';
+  app.innerHTML = `
+    <section class="stage">
+      ${ctx.back}
+      <article class="vcard" id="vcard">
+        <div class="vcard-bg">${bgHtml(d.th, d.bg)}</div>
+        <div class="vcard-shade"></div>
+        <div class="vcard-content">
+          ${d.h ? `<h1 class="vcard-head later">${esc(d.h)}</h1>` : ''}
+          <div class="vcard-paper later">
+            ${d.g ? `<div class="card-sub">${esc(d.g)}</div>` : ''}
+            <div class="card-to hand">${esc(p.n)},</div>
+            <div class="card-msg hand" id="typed"></div>
+            ${p.x ? `<div class="card-ps hand">P.S. ${nl2br(p.x)}</div>` : ''}
+            <div class="card-from hand">— ${esc(d.f)}</div>
+          </div>
+        </div>
+        <button type="button" class="vcard-start" id="vstart">
+          <span class="play-big" aria-hidden="true">▶</span>
+          <span class="vs-t">${esc(d.f)} надсилає тобі візитівку</span>
+          ${label ? `<small>♪ ${esc(label)}</small>` : ''}
+        </button>
+      </article>
+      <div class="actions later">${saveBtnHtml()}</div>
+      <div class="later">${ctaHtml()}</div>
+    </section>`;
+  wireSave(d, p);
+  const card = $('#vcard');
+  $('#vstart').addEventListener('click', () => {
+    $('#vstart').classList.add('gone');
+    card.classList.add('playing');
+    if (hasMusic(d)) { setupFab(d, ctx.code, card); startViewerMusic(d, card); }
+    later(() => confetti(90), 300);
+    showLater(card);
+    later(() => typeText($('#typed'), d.m || '', () => showLater()), reduced ? 0 : 1100);
+  });
 }
 
 /* ---------- Квест ---------- */
@@ -1043,7 +1243,7 @@ function checkAnswer(input, answers) {
 function garlandHtml(n, lit, justLit = -1) {
   const bulbs = Array.from({ length: n }, (_, i) => {
     const t = n === 1 ? 0.5 : 0.06 + (0.88 * i) / (n - 1);
-    const y = (1 - t) ** 2 * 6 + 2 * (1 - t) * t * 62 + t ** 2 * 6; // точка на кривій дроту (у px з 96)
+    const y = (1 - t) ** 2 * 6 + 2 * (1 - t) * t * 62 + t ** 2 * 6;
     return `<span class="bulb ${i < lit ? 'on' : ''} ${i === justLit ? 'just' : ''}" style="left:${(t * 100).toFixed(2)}%;top:${(y + 4).toFixed(1)}px;--c:${LIGHTS[i % LIGHTS.length]};--i:${i}"></span>`;
   }).join('');
   return `<div class="garland" aria-label="Запалено ${lit} з ${n} вогників" role="img"><svg viewBox="0 0 100 96" preserveAspectRatio="none" aria-hidden="true"><path d="M0 6Q50 62 100 6" stroke="#48536a" stroke-width="1.5" fill="none" vector-effect="non-scaling-stroke"/></svg>${bulbs}</div>`;
@@ -1135,7 +1335,7 @@ function viewQuest(d, ctx) {
         <button class="gift" id="gift" aria-label="Відкрити подарунок"><span class="gift-box"></span><span class="gift-lid"><span class="gift-bow"></span></span></button>
         <div id="giftOut"></div>
       </section>`;
-    $('#gift').addEventListener('click', function open() {
+    $('#gift').addEventListener('click', () => {
       const g = $('#gift');
       if (g.classList.contains('opened')) return;
       g.classList.add('opened');
@@ -1164,26 +1364,6 @@ function viewQuest(d, ctx) {
 }
 
 /* ---------- Капсула часу ---------- */
-function globeSvg(locked) {
-  const r = rng(7);
-  const flakes = Array.from({ length: 18 }, () => `<circle cx="${(62 + r() * 106).toFixed(0)}" cy="${(40 + r() * 70).toFixed(0)}" r="${(r() * 1.8 + 0.8).toFixed(1)}" fill="#fff" style="animation-delay:-${(r() * 5).toFixed(1)}s"/>`).join('');
-  return `<svg class="globe" viewBox="0 0 230 250" aria-hidden="true">
-    <defs><radialGradient id="gl" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#9fc0ea" stop-opacity=".45"/><stop offset="1" stop-color="#1c2a45" stop-opacity=".85"/></radialGradient>
-    <clipPath id="gc"><circle cx="115" cy="104" r="84"/></clipPath></defs>
-    <circle cx="115" cy="104" r="84" fill="url(#gl)"/>
-    <g clip-path="url(#gc)">
-      <path d="M30 150Q115 130 200 150V200H30Z" fill="#eef3fa"/>
-      ${pine(84, 150, 46, '#2a7058')}${pine(150, 148, 36, '#22604c')}
-      <g transform="translate(96 108) rotate(-6)"><rect width="46" height="30" rx="2" fill="#f7f0e4"/><path d="M0 2l23 15 23-15" stroke="#c4473b" stroke-width="2" fill="none"/><circle cx="23" cy="17" r="5" fill="#c4473b"/></g>
-      <g class="glass-snow">${flakes}</g>
-    </g>
-    <ellipse cx="86" cy="62" rx="22" ry="12" fill="#fff" opacity=".22" transform="rotate(-30 86 62)"/>
-    <path d="M44 178h142l14 46H30Z" fill="#7a4b33"/><rect x="24" y="220" width="182" height="16" rx="4" fill="#5b3a29"/>
-    <path d="M60 196h110" stroke="#e6b65c" stroke-width="3" stroke-dasharray="2 6" stroke-linecap="round"/>
-    ${locked ? '<g transform="translate(97 186)"><rect x="0" y="12" width="36" height="28" rx="5" fill="#e6b65c"/><path d="M7 12V8a11 11 0 0 1 22 0v4" stroke="#e6b65c" stroke-width="5" fill="none"/><circle cx="18" cy="25" r="4" fill="#5b3a29"/></g>' : ''}
-  </svg>`;
-}
-
 function icsDownload(d) {
   const dt = new Date(d.d);
   const f = (x) => `${x.getUTCFullYear()}${pad(x.getUTCMonth() + 1)}${pad(x.getUTCDate())}T${pad(x.getUTCHours())}${pad(x.getUTCMinutes())}00Z`;
@@ -1192,11 +1372,7 @@ function icsDownload(d) {
     `SUMMARY:Відкрити капсулу часу від ${String(d.f).replace(/[,;\\]/g, ' ')}`, `URL:${location.href}`,
     'BEGIN:VALARM', 'TRIGGER:PT0M', 'ACTION:DISPLAY', 'DESCRIPTION:Капсула часу відкрилася', 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
-  a.download = 'kapsula-chasu.ics';
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  downloadBlob(new Blob([ics], { type: 'text/calendar' }), 'kapsula-chasu.ics');
 }
 
 function viewCapsule(d, ctx) {
@@ -1245,7 +1421,7 @@ function openCapsule(d, ctx, live) {
       <h1 class="stage-title">Лист із минулого</h1>
       <p class="stage-sub">${d.c ? `Написано ${esc(fmtDate(d.c, false))}. ` : ''}Він чекав саме на цей момент.</p>
       <article class="card-full reveal">
-        <div class="card-scene">${scene(d.th)}</div>
+        <div class="card-scene">${bgHtml(d.th, d.bg)}</div>
         <div class="card-paper">
           <div class="card-to hand">${esc(p.n)},</div>
           <div class="card-msg hand" id="typed"></div>
@@ -1253,8 +1429,10 @@ function openCapsule(d, ctx, live) {
           <div class="card-from hand later">— ${esc(d.f)}</div>
         </div>
       </article>
+      <div class="later actions">${saveBtnHtml()}</div>
       <div class="later">${ctaHtml()}</div>
     </section>`;
+  wireSave({ ...d, t: 'card' }, p);
   if (live || !store.get(ctx.key)) { later(() => confetti(), 300); store.set(ctx.key, 1); }
   typeText($('#typed'), d.m || '', () => showLater());
 }
@@ -1297,7 +1475,7 @@ function viewCracker(d, ctx) {
       $('#crOut').innerHTML = `
         <div class="slip reveal">
           <div class="eyebrow">Передбачення на ${NEXT_YEAR}</div>
-          <p>${nl2br(pred)}</p>
+          <p class="hand">${nl2br(pred)}</p>
         </div>
         ${d.m ? `<div class="paper-card later" style="margin-top:28px"><div class="card-msg hand">${nl2br(d.m)}</div><div class="card-from hand">— ${esc(d.f)}</div></div>` : ''}
         <div class="later">${ctaHtml()}</div>`;
@@ -1305,20 +1483,20 @@ function viewCracker(d, ctx) {
     }, instant || reduced ? 0 : 650);
   }
 
-  // Перетягування за кінці
   let startX = null, pulled = 0;
-  cr.addEventListener('pointerdown', (e) => { if (popped) return; startX = e.clientX; cr.setPointerCapture(e.pointerId); cr.querySelectorAll('.cr-half').forEach((h) => { h.style.transition = 'none'; }); });
+  const halves = () => cr.querySelectorAll('.cr-half');
+  cr.addEventListener('pointerdown', (e) => { if (popped) return; startX = e.clientX; cr.setPointerCapture(e.pointerId); halves().forEach((h) => { h.style.transition = 'none'; }); });
   cr.addEventListener('pointermove', (e) => {
     if (startX === null) return;
     pulled = Math.min(70, Math.abs(e.clientX - startX) / 2);
     cr.style.setProperty('--pull', pulled + 'px');
-    if (pulled >= 60) { startX = null; cr.querySelectorAll('.cr-half').forEach((h) => { h.style.transition = ''; }); pop(false); }
+    if (pulled >= 60) { startX = null; halves().forEach((h) => { h.style.transition = ''; }); pop(false); }
   });
   const release = () => {
     if (startX === null) return;
     const wasTap = pulled < 4;
     startX = null; pulled = 0;
-    cr.querySelectorAll('.cr-half').forEach((h) => { h.style.transition = ''; });
+    halves().forEach((h) => { h.style.transition = ''; });
     cr.style.setProperty('--pull', '0px');
     if (wasTap) { cr.style.setProperty('--pull', '6px'); later(() => cr.style.setProperty('--pull', '0px'), 160); }
   };
@@ -1330,7 +1508,7 @@ function viewCracker(d, ctx) {
   if (opened) pop(true);
 }
 
-const VIEWS = { card: viewCard, quest: viewQuest, capsule: viewCapsule, cracker: viewCracker };
+const VIEWS = { card: viewCard, music: viewMusic, quest: viewQuest, capsule: viewCapsule, cracker: viewCracker };
 
 /* =========================================================
    Старт
